@@ -353,6 +353,56 @@ body {
   font-family: var(--font-mono); margin-top: 1px; text-align: right;
 }
 .card__row--muted .card__row-value { color: var(--text-secondary); }
+.card__pin {
+  position: absolute; top: 12px; right: 10px;
+  padding: 3px 8px; font-family: var(--font-body);
+  font-size: 10px; font-weight: 600; border-radius: 6px;
+  background: var(--input-bg); border: 1px solid var(--border);
+  color: var(--text-tertiary); cursor: pointer; transition: color 0.2s, border-color 0.2s;
+}
+.card__pin:hover { color: var(--text-primary); border-color: var(--border-light); }
+.card--pinned { border-color: var(--border-light); }
+
+/* ===== PINNED COMPARISON (A vs B) ===== */
+.pin-bar {
+  background: var(--surface); border: 1px solid var(--border-light);
+  border-radius: 12px; padding: 12px; margin-bottom: 12px;
+}
+.pin-bar[hidden] { display: none; }
+.pin-bar__row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pin-bar__row + .pin-bar__row { margin-top: 6px; }
+.pin-bar__tag {
+  flex-shrink: 0; width: 20px; height: 20px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+  background: var(--border); color: var(--text-primary);
+}
+.pin-bar__tag--b { background: transparent; border: 1px solid var(--border-light); color: var(--text-secondary); }
+.pin-bar__label {
+  flex: 1; min-width: 0; font-size: 12px; color: var(--text-secondary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pin-bar__label strong { color: var(--text-primary); font-weight: 600; }
+.pin-bar__btn {
+  flex-shrink: 0; padding: 5px 9px; font-family: var(--font-body);
+  font-size: 11px; font-weight: 600; border-radius: 6px;
+  background: var(--input-bg); border: 1px solid var(--border);
+  color: var(--text-secondary); cursor: pointer;
+}
+.pin-bar__btn:hover { color: var(--text-primary); }
+.pin-bar__stats {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);
+}
+.pin-stat__label {
+  font-size: 10px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.6px; color: var(--text-tertiary);
+}
+.pin-stat__value { font-family: var(--font-mono); font-size: 15px; font-weight: 700; margin-top: 2px; }
+.pin-stat__value--pos { color: var(--delta-positive); }
+.pin-stat__value--neg { color: var(--delta-negative); }
+.pin-bar__note { font-size: 11px; color: var(--text-tertiary); margin-top: 8px; line-height: 1.45; }
+.pin-bar__note strong { color: var(--text-secondary); font-weight: 600; }
 
 /* ===== INFO BOX ===== */
 
@@ -893,9 +943,26 @@ td.matrix-trap-cell .matrix-cell__thp { color: var(--danger); }
     </div>
   </div>
 
+  <!-- PINNED COMPARISON: a frozen setup (A) vs the live inputs (B) -->
+  <div class="pin-bar" id="pinBar" hidden>
+    <div class="pin-bar__row">
+      <span class="pin-bar__tag">A</span>
+      <span class="pin-bar__label" id="pinLabelA"></span>
+      <button type="button" class="pin-bar__btn" onclick="swapPin()" aria-label="Swap pinned and live setups">⇄ Swap</button>
+      <button type="button" class="pin-bar__btn" onclick="clearPin()" aria-label="Clear pinned setup">✕</button>
+    </div>
+    <div class="pin-bar__row">
+      <span class="pin-bar__tag pin-bar__tag--b">B</span>
+      <span class="pin-bar__label" id="pinLabelB"></span>
+    </div>
+    <div class="pin-bar__stats" id="pinStats"></div>
+    <div class="pin-bar__note" id="pinNote"></div>
+  </div>
+
   <!-- COMPARISON CARDS -->
   <div class="cards" id="cards">
     <div class="card card--ras mobile-visible" id="cardRas">
+      <button type="button" class="card__pin" onclick="pinSetup('ras')">Pin as A</button>
 
       <div class="card__method">Relief at Source</div>
       <div class="card__rate-badge" id="rateBadgeRas"></div>
@@ -903,6 +970,7 @@ td.matrix-trap-cell .matrix-cell__thp { color: var(--danger); }
       <div class="card__rows" id="rowsRas"></div>
     </div>
     <div class="card card--netpay" id="cardNetpay">
+      <button type="button" class="card__pin" onclick="pinSetup('netpay')">Pin as A</button>
 
       <div class="card__method">Net Pay Arrangement</div>
       <div class="card__rate-badge" id="rateBadgeNetpay"></div>
@@ -910,6 +978,7 @@ td.matrix-trap-cell .matrix-cell__thp { color: var(--danger); }
       <div class="card__rows" id="rowsNetpay"></div>
     </div>
     <div class="card card--ss" id="cardSs">
+      <button type="button" class="card__pin" onclick="pinSetup('ss')">Pin as A</button>
 
       <div class="card__method">Salary Sacrifice</div>
       <div class="card__rate-badge" id="rateBadgeSs"></div>
@@ -1680,6 +1749,10 @@ let exactRate = 5; // precise rate — NOT constrained by slider step
 let compareMode = 'same-rate'; // 'same-rate' | 'same-takehome'
 let currentPeriod = 12; // 365 | 52 | 26 | 13 | 12 | 1
 let retireBasis = 'rate'; // 'rate' | 'deplete'
+let currentRates = { ras: 0, netpay: 0, ss: 0 }; // effective rate per method (RAS differs in same-takehome mode)
+// Pinned setup "A": frozen salary, rate, employer terms and method. Personal
+// circumstances (tax year, Scottish, student loans) stay live and apply to both sides.
+let pinned = null; // { method, salary, rate, inputRate, employerConfig, niPassRate }
 
 function setRetireBasis(b) {
   retireBasis = b;
@@ -1830,11 +1903,14 @@ function _recalculate() {
   }
 
   currentResults = { ras, netpay, ss };
+  currentRates = { ras: rasRate, netpay: npRate, ss: ssRate };
+  const pinnedResult = calcPinned(inp);
 
   // Update rate badges
   updateRateBadges(rasRate, npRate, ssRate, inp.employeeRate);
 
-  renderCards(ras, netpay, ss, inp.period);
+  renderCards(ras, netpay, ss, inp.period, pinnedResult);
+  renderPinBar(inp, pinnedResult);
   renderRuler(ras, netpay, ss, inp.isScottish);
   renderExplainers(ras, netpay, ss);
   renderProjection(ras, netpay, ss, inp.projYears, inp.projGrowth);
@@ -1881,14 +1957,14 @@ function fmtDelta(amount, period) {
   return sign + '£' + Math.abs(val).toLocaleString('en-GB');
 }
 
-// --- Card rendering with deltas vs RAS baseline ---
+// --- Card rendering with deltas vs a baseline ---
+// Baseline is RAS by default, or the pinned setup (A) when one exists.
 // Every card renders the EXACT same rows in the same order.
 // Rows that don't apply to a method show as invisible placeholders to keep alignment.
 
-function buildCardHTML(result, rasResult, period, flags) {
-  // flags: { hasStudentLoan, hasNIPass, hasReclaim }
+function buildCardHTML(result, baseline, period, flags, isBaseline) {
+  // flags: { hasStudentLoan, hasNIPass, pinActive }
   const isRAS = result.method === 'Relief at Source';
-  const isNotRAS = !isRAS;
   const rows = [];
 
   function addRow(label, value, opts = {}) {
@@ -1898,7 +1974,9 @@ function buildCardHTML(result, rasResult, period, flags) {
 
   // EVERY card renders the EXACT same rows, ALWAYS. No conditional rows.
   // Math must be verifiable: Take-Home = Gross - Pension Deducted - Tax - NI
-  addRow('Gross Salary', result.grossSalary);
+  // Gross only differs between methods when a pin is comparing two salaries
+  const grossDelta = flags.pinActive ? result.grossSalary - baseline.grossSalary : null;
+  addRow('Gross Salary', result.grossSalary, { delta: grossDelta, placeholderDelta: flags.pinActive });
   addRow('Pension Deducted', result.netCostToEmployee);
   addRow('Taxable Income', result.taxableIncome, { dim: true });
   addRow('Income Tax', result.incomeTax, { dim: true });
@@ -1907,21 +1985,21 @@ function buildCardHTML(result, rasResult, period, flags) {
     addRow('Student Loan', result.studentLoan, { dim: true, dash: result.studentLoan === 0 });
   }
   const totalTaxNI = result.incomeTax + result.employeeNI + result.studentLoan;
-  const totalTaxDelta = isNotRAS ? totalTaxNI - (rasResult.incomeTax + rasResult.employeeNI + rasResult.studentLoan) : null;
-  addRow('Total Tax & NI', totalTaxNI, { highlight: true, delta: totalTaxDelta, placeholderDelta: isRAS });
+  const totalTaxDelta = !isBaseline ? totalTaxNI - (baseline.incomeTax + baseline.employeeNI + baseline.studentLoan) : null;
+  addRow('Total Tax & NI', totalTaxNI, { highlight: true, delta: totalTaxDelta, placeholderDelta: isBaseline || flags.pinActive, lessIsBetter: true });
   addDivider();
 
   // Take-Home = Gross - Pension Deducted - Tax - NI
-  const thpDelta = isNotRAS ? result.takeHomePay - rasResult.takeHomePay : null;
-  addRow('Take-Home Pay', result.takeHomePay, { highlight: true, delta: thpDelta, placeholderDelta: isRAS });
+  const thpDelta = !isBaseline ? result.takeHomePay - baseline.takeHomePay : null;
+  addRow('Take-Home Pay', result.takeHomePay, { highlight: true, delta: thpDelta, placeholderDelta: isBaseline || flags.pinActive });
 
   // Tax reclaim & eff take-home — ALWAYS shown, "—" when N/A
   addRow('Tax Reclaim', isRAS ? result.higherRateReclaimable : 0, {
     dash: !isRAS || result.higherRateReclaimable === 0, dim: true
   });
-  const effDelta = isNotRAS ? result.takeHomeInclReclaim - rasResult.takeHomeInclReclaim : null;
+  const effDelta = !isBaseline ? result.takeHomeInclReclaim - baseline.takeHomeInclReclaim : null;
   addRow('Eff. Take-Home', isRAS ? result.takeHomeInclReclaim : result.takeHomePay, {
-    highlight: true, delta: effDelta, placeholderDelta: isRAS
+    highlight: true, delta: effDelta, placeholderDelta: isBaseline || flags.pinActive
   });
 
   addDivider();
@@ -1935,8 +2013,8 @@ function buildCardHTML(result, rasResult, period, flags) {
     addRow('NI Pass-through', result.employerNIPassthrough, { dash: result.employerNIPassthrough === 0 });
   }
   addDivider();
-  const pipDelta = isNotRAS ? result.totalIntoPension - rasResult.totalIntoPension : null;
-  addRow('Total Pension', result.totalIntoPension, { highlight: true, delta: pipDelta, placeholderDelta: isRAS });
+  const pipDelta = !isBaseline ? result.totalIntoPension - baseline.totalIntoPension : null;
+  addRow('Total Pension', result.totalIntoPension, { highlight: true, delta: pipDelta, placeholderDelta: isBaseline || flags.pinActive });
 
   // Render HTML
   return rows.map(r => {
@@ -1949,7 +2027,8 @@ function buildCardHTML(result, rasResult, period, flags) {
     if (r.delta !== null && r.delta !== undefined && r.delta !== 0) {
       const sign = r.delta > 0 ? '+' : '';
       const deltaVal = Math.round(r.delta / period);
-      const cls2 = r.delta > 0 ? 'card__delta--positive' : 'card__delta--negative';
+      const good = r.lessIsBetter ? r.delta < 0 : r.delta > 0;
+      const cls2 = good ? 'card__delta--positive' : 'card__delta--negative';
       deltaHTML = `<span class="card__delta ${cls2}">${sign}£${Math.abs(deltaVal).toLocaleString('en-GB')}</span>`;
     } else if (r.placeholderDelta) {
       // Invisible spacer so RAS card aligns with cards that have deltas
@@ -1963,14 +2042,160 @@ function buildCardHTML(result, rasResult, period, flags) {
   }).join('');
 }
 
-function renderCards(ras, netpay, ss, period) {
+function renderCards(ras, netpay, ss, period, pinnedResult) {
+  const all = pinnedResult ? [ras, netpay, ss, pinnedResult] : [ras, netpay, ss];
   const flags = {
-    hasStudentLoan: ras.studentLoan > 0 || netpay.studentLoan > 0 || ss.studentLoan > 0,
-    hasNIPass: ss.employerNIPassthrough > 0
+    hasStudentLoan: all.some(r => r.studentLoan > 0),
+    hasNIPass: all.some(r => r.employerNIPassthrough > 0),
+    pinActive: !!pinnedResult
   };
-  document.getElementById('rowsRas').innerHTML = buildCardHTML(ras, ras, period, flags);
-  document.getElementById('rowsNetpay').innerHTML = buildCardHTML(netpay, ras, period, flags);
-  document.getElementById('rowsSs').innerHTML = buildCardHTML(ss, ras, period, flags);
+  // With a pin, every card is measured against A; otherwise against RAS.
+  const baseline = pinnedResult || ras;
+  document.getElementById('rowsRas').innerHTML = buildCardHTML(ras, baseline, period, flags, !pinnedResult);
+  document.getElementById('rowsNetpay').innerHTML = buildCardHTML(netpay, baseline, period, flags, false);
+  document.getElementById('rowsSs').innerHTML = buildCardHTML(ss, baseline, period, flags, false);
+}
+
+// --- Pinned comparison (A = frozen setup, B = live inputs) ---
+
+const PIN_KEY = 'pensionCalcPin';
+const METHOD_SHORT = { ras: 'RAS', netpay: 'Net Pay', ss: 'SS' };
+const METHOD_CALC = { ras: calcRAS, netpay: calcNetPay, ss: calcSS };
+const PERIOD_SUFFIX = { 365: '/day', 52: '/wk', 26: '/2wk', 13: '/4wk', 12: '/mo', 1: '/yr' };
+
+function calcPinned(inp) {
+  if (!pinned) return null;
+  return METHOD_CALC[pinned.method](pinned.salary, pinned.rate, pinned.employerConfig,
+    inp.studentPlans, inp.isScottish, pinned.niPassRate);
+}
+
+// Method B is compared on: the tab you're looking at on mobile, else A's method.
+function compareMethod() {
+  const mobile = window.matchMedia('(max-width: 640px)').matches;
+  if (mobile && METHOD_CALC[activeTab]) return activeTab;
+  return pinned ? pinned.method : 'ras';
+}
+
+function snapshotSetup(method) {
+  const inp = getInputs();
+  return {
+    method, salary: inp.salary, rate: currentRates[method], inputRate: inp.employeeRate,
+    employerConfig: { ...inp.employerConfig }, niPassRate: inp.niPassRate
+  };
+}
+
+function describeSetup(method, salary, rate, employerConfig, niPassRate) {
+  const c = employerConfig;
+  let employer;
+  if (c.mode === 'match') employer = `match ≤${c.matchCap}%`;
+  else if (c.mode === 'basematch') employer = `${c.baseRate}% + match ≤${c.matchCap}%`;
+  else employer = `${c.employerRate}%`;
+  if (c.qualifyingEarnings) employer += ' (QE)';
+  const niPass = method === 'ss' && niPassRate > 0 ? ` · NI pass ${niPassRate}%` : '';
+  return `<strong>${METHOD_SHORT[method]}</strong> · £${Math.round(salary).toLocaleString('en-GB')} · ` +
+    `${Math.round(rate * 10) / 10}% · emp ${employer}${niPass}`;
+}
+
+function pinSetup(method) {
+  pinned = snapshotSetup(method);
+  savePin();
+  recalculate();
+}
+
+function clearPin() {
+  pinned = null;
+  savePin();
+  recalculate();
+}
+
+// Load A into the inputs and pin what was live, so either side can be edited.
+function swapPin() {
+  if (!pinned) return;
+  const a = pinned;
+  pinned = snapshotSetup(compareMethod());
+
+  document.getElementById('salary').value = Math.round(a.salary).toLocaleString('en-GB');
+  exactRate = a.inputRate;
+  const c = a.employerConfig;
+  document.getElementById('employerMode').value = c.mode;
+  document.getElementById('employerRate').value = c.employerRate;
+  document.getElementById('matchCap').value = c.matchCap;
+  document.getElementById('baseRate').value = c.baseRate;
+  document.getElementById('qualifyingEarnings').checked = c.qualifyingEarnings;
+  document.getElementById('qeLower').value = c.qeLower;
+  document.getElementById('qeUpper').value = c.qeUpper;
+  document.getElementById('niPassthrough').checked = a.niPassRate > 0;
+  if (a.niPassRate > 0) document.getElementById('niPassRate').value = a.niPassRate;
+  updateEmployerFields(); toggleQEFields(); toggleNIPassField();
+
+  savePin();
+  switchTab(a.method);
+  syncContribDisplay();
+  recalculate();
+}
+
+function savePin() {
+  try {
+    if (pinned) localStorage.setItem(PIN_KEY, JSON.stringify(pinned));
+    else localStorage.removeItem(PIN_KEY);
+  } catch (e) { /* private mode / quota */ }
+}
+
+function loadPin() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PIN_KEY));
+    if (p && METHOD_CALC[p.method] && p.salary > 0 && p.employerConfig) pinned = p;
+  } catch (e) {}
+}
+
+function renderPinBar(inp, pinnedResult) {
+  const bar = document.getElementById('pinBar');
+  document.querySelectorAll('.card__pin').forEach(b => { b.textContent = pinned ? 'Re-pin A' : 'Pin as A'; });
+  ['ras', 'netpay', 'ss'].forEach(m => {
+    const id = { ras: 'cardRas', netpay: 'cardNetpay', ss: 'cardSs' }[m];
+    document.getElementById(id).classList.toggle('card--pinned', !!pinned && pinned.method === m);
+  });
+  if (!pinnedResult) { bar.hidden = true; return; }
+  bar.hidden = false;
+
+  const m = compareMethod();
+  const b = currentResults[m];
+  const period = inp.period;
+  const suffix = PERIOD_SUFFIX[period] || '';
+
+  document.getElementById('pinLabelA').innerHTML =
+    describeSetup(pinned.method, pinned.salary, pinned.rate, pinned.employerConfig, pinned.niPassRate);
+  document.getElementById('pinLabelB').innerHTML =
+    describeSetup(m, inp.salary, currentRates[m], inp.employerConfig, inp.niPassRate);
+
+  // Annual deltas, B − A. Take-home includes any RAS self-assessment reclaim.
+  const dGross = b.grossSalary - pinnedResult.grossSalary;
+  const dTHP = b.takeHomeInclReclaim - pinnedResult.takeHomeInclReclaim;
+  const dPension = b.totalIntoPension - pinnedResult.totalIntoPension;
+  const dTotal = dTHP + dPension;
+
+  const stat = (label, val) => {
+    const d = fmtDelta(val, period);
+    const cls = !d ? '' : val > 0 ? ' pin-stat__value--pos' : ' pin-stat__value--neg';
+    return `<div><div class="pin-stat__label">${label}</div>` +
+      `<div class="pin-stat__value${cls}">${d ? d + suffix : '±£0'}</div></div>`;
+  };
+  document.getElementById('pinStats').innerHTML =
+    stat('Take-home', dTHP) + stat('Pension', dPension) + stat('Combined', dTotal);
+
+  // The ratio that actually answers "is the change worth it?"
+  const pence = x => Math.round(x * 100) + 'p';
+  const notes = [];
+  if (Math.abs(dGross) >= 1) {
+    notes.push(`Per £1 of gross difference: <strong>${pence(dTHP / dGross)}</strong> take-home, <strong>${pence(dPension / dGross)}</strong> pension.`);
+  } else if (Math.abs(dPension) >= 1 && Math.abs(dTHP) >= 1) {
+    notes.push(dPension > 0
+      ? `Each extra £1 into your pension costs you <strong>${pence(-dTHP / dPension)}</strong> of take-home.`
+      : `Each £1 less into your pension gives you <strong>${pence(-dTHP / dPension)}</strong> more take-home.`);
+  }
+  if (pinned.method === 'ras' || m === 'ras') notes.push('Take-home includes any higher-rate reclaim.');
+  notes.push('Coloured figures on the cards are now B − A.');
+  document.getElementById('pinNote').innerHTML = notes.join(' ');
 }
 
 function buildTaxSegments(assessedIncome, isScottish) {
@@ -2287,6 +2512,7 @@ function switchTab(method) {
   document.getElementById('cardRas').classList.toggle('mobile-visible', method === 'ras' || method === 'all');
   document.getElementById('cardNetpay').classList.toggle('mobile-visible', method === 'netpay' || method === 'all');
   document.getElementById('cardSs').classList.toggle('mobile-visible', method === 'ss' || method === 'all');
+  if (pinned) recalculate(); // the A-vs-B summary follows the visible tab
 }
 
 // --- Input event wiring ---
@@ -2403,7 +2629,7 @@ function saveState(qs) {
 }
 
 function resetSaved() {
-  try { localStorage.removeItem(STATE_KEY); } catch (e) {}
+  try { localStorage.removeItem(STATE_KEY); localStorage.removeItem(PIN_KEY); } catch (e) {}
   window.location.href = window.location.pathname;
 }
 
@@ -2480,6 +2706,8 @@ function init() {
     try { savedState = localStorage.getItem(STATE_KEY); } catch (e) {}
     if (savedState) applyParams(new URLSearchParams(savedState));
   }
+  loadPin();
+  if (pinned) switchTab(pinned.method);
   recalculate();
 }
 
