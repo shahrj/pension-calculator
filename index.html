@@ -244,7 +244,7 @@ body {
   transition: max-height 0.4s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s;
   opacity: 0;
 }
-.advanced-panel.open { max-height: 800px; opacity: 1; }
+.advanced-panel.open { max-height: 1200px; opacity: 1; }
 .advanced-grid {
   display: grid; grid-template-columns: 1fr 1fr;
   gap: 16px; padding-top: 16px; border-top: 1px solid var(--border);
@@ -379,8 +379,7 @@ body {
 }
 .pin-bar__tag--b { background: transparent; border: 1px solid var(--border-light); color: var(--text-secondary); }
 .pin-bar__label {
-  flex: 1; min-width: 0; font-size: 12px; color: var(--text-secondary);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  flex: 1; min-width: 0; font-size: 12px; line-height: 1.4; color: var(--text-secondary);
 }
 .pin-bar__label strong { color: var(--text-primary); font-weight: 600; }
 .pin-bar__btn {
@@ -870,6 +869,10 @@ td.matrix-trap-cell .matrix-cell__thp { color: var(--danger); }
             <label for="baseRate">Base Rate %</label>
             <input type="number" id="baseRate" value="3" min="0" max="100" step="0.5" onchange="recalculate()">
           </div>
+        </div>
+        <div class="adv-field">
+          <label for="stipend">Taxable Stipend £/month<span class="tooltip-trigger">?<span class="tooltip-text">A cash allowance paid through payroll on top of salary, e.g. a digital, home-working or wellbeing stipend. It's taxed and subject to NI and student loan, but it isn't pensionable: your contribution % and your employer's are worked out on base salary only.</span></span></label>
+          <input type="number" id="stipend" value="0" min="0" max="10000" step="1" inputmode="decimal" oninput="recalculate()" onclick="this.select()">
         </div>
 
         <div class="adv-field" style="grid-column: 1 / -1;">
@@ -1409,17 +1412,19 @@ function calcRAS(gross, employeeRate, employerConfig, studentPlans, isScottish) 
   const deduction = gross * (employeeRate / 100);
   const basicRateRelief = deduction * 0.20;  // 20% of gross; HMRC pays this portion directly to the pension provider
   const employerContrib = calcEmployerContribution(gross, employeeRate, employerConfig);
+  const stipend = employerConfig.stipend || 0;
+  const earnings = gross + stipend;
 
-  // Tax and NI on full gross (RAS doesn't reduce assessed income)
-  const pa = personalAllowance(gross);
-  const taxableIncome = Math.max(0, gross - pa);
+  // Tax and NI on full earnings (RAS doesn't reduce assessed income)
+  const pa = personalAllowance(earnings);
+  const taxableIncome = Math.max(0, earnings - pa);
   const incomeTax = calcIncomeTax(taxableIncome, isScottish);
-  const employeeNI = calcEmployeeNI(gross);
-  const studentLoan = calcStudentLoan(gross, studentPlans);
+  const employeeNI = calcEmployeeNI(earnings);
+  const studentLoan = calcStudentLoan(earnings, studentPlans);
 
   // Higher rate reclaimable: difference between actual tax paid and hypothetical tax
   // if the deduction had reduced assessed income (like Net Pay does)
-  const hypotheticalAssessed = gross - deduction;
+  const hypotheticalAssessed = earnings - deduction;
   const hypotheticalPA = personalAllowance(hypotheticalAssessed);
   const hypotheticalTaxable = Math.max(0, hypotheticalAssessed - hypotheticalPA);
   const hypotheticalTax = calcIncomeTax(hypotheticalTaxable, isScottish);
@@ -1428,10 +1433,10 @@ function calcRAS(gross, employeeRate, employerConfig, studentPlans, isScottish) 
 
   // RAS: 80% of the gross contribution leaves net pay; HMRC pays the 20% basic rate relief directly to the pension provider.
   const netContribution = deduction - basicRateRelief;
-  const takeHomePay = gross - netContribution - incomeTax - employeeNI - studentLoan;
+  const takeHomePay = earnings - netContribution - incomeTax - employeeNI - studentLoan;
 
   return {
-    method: 'Relief at Source', grossSalary: gross,
+    method: 'Relief at Source', grossSalary: gross, stipend,
     pensionContribution: deduction,            // Gross amount into the pension (employee net + HMRC relief)
     netCostToEmployee: netContribution,        // What actually leaves take-home pay (80% of gross)
     basicRateRelief,                           // HMRC pays this portion of the gross contribution directly
@@ -1448,16 +1453,18 @@ function calcRAS(gross, employeeRate, employerConfig, studentPlans, isScottish) 
 function calcNetPay(gross, employeeRate, employerConfig, studentPlans, isScottish) {
   const grossContribution = gross * (employeeRate / 100);
   const employerContrib = calcEmployerContribution(gross, employeeRate, employerConfig);
-  const assessedIncome = gross - grossContribution;
+  const stipend = employerConfig.stipend || 0;
+  const earnings = gross + stipend;
+  const assessedIncome = earnings - grossContribution;
   const pa = personalAllowance(assessedIncome);
   const taxableIncome = Math.max(0, assessedIncome - pa);
   const incomeTax = calcIncomeTax(taxableIncome, isScottish);
-  const employeeNI = calcEmployeeNI(gross);
-  const studentLoan = calcStudentLoan(gross, studentPlans);
-  const takeHomePay = gross - grossContribution - incomeTax - employeeNI - studentLoan;
+  const employeeNI = calcEmployeeNI(earnings);
+  const studentLoan = calcStudentLoan(earnings, studentPlans);
+  const takeHomePay = earnings - grossContribution - incomeTax - employeeNI - studentLoan;
 
   return {
-    method: 'Net Pay Arrangement', grossSalary: gross,
+    method: 'Net Pay Arrangement', grossSalary: gross, stipend,
     pensionContribution: grossContribution,
     netCostToEmployee: grossContribution,    // Full amount deducted from gross
     basicRateRelief: 0,                       // Relief happens through reduced tax, not a top-up
@@ -1474,21 +1481,23 @@ function calcSS(gross, employeeRate, employerConfig, studentPlans, isScottish, n
   const grossContribution = gross * (employeeRate / 100);
   const reducedSalary = gross - grossContribution;
   const employerContrib = calcEmployerContribution(gross, employeeRate, employerConfig);
-  const employerNISaving = calcEmployerNI(gross) - calcEmployerNI(reducedSalary);
+  const stipend = employerConfig.stipend || 0;
+  const earnings = reducedSalary + stipend; // stipend isn't sacrificed, but is taxed and NI'd
+  const employerNISaving = calcEmployerNI(gross + stipend) - calcEmployerNI(earnings);
   const niPassthrough = employerNISaving * (niPassthroughRate / 100);
-  const pa = personalAllowance(reducedSalary);
-  const taxableIncome = Math.max(0, reducedSalary - pa);
+  const pa = personalAllowance(earnings);
+  const taxableIncome = Math.max(0, earnings - pa);
   const incomeTax = calcIncomeTax(taxableIncome, isScottish);
-  const employeeNI = calcEmployeeNI(reducedSalary);
-  const studentLoan = calcStudentLoan(reducedSalary, studentPlans);
-  const takeHomePay = reducedSalary - incomeTax - employeeNI - studentLoan;
+  const employeeNI = calcEmployeeNI(earnings);
+  const studentLoan = calcStudentLoan(earnings, studentPlans);
+  const takeHomePay = earnings - incomeTax - employeeNI - studentLoan;
   const warnings = [];
   if (reducedSalary < TAX_CONFIG.nmw) {
     warnings.push({ type: 'warning', title: 'Below Minimum Wage', text: `Salary sacrifice would reduce your salary to £${Math.round(reducedSalary).toLocaleString()}, below the national minimum wage equivalent of £${TAX_CONFIG.nmw.toLocaleString()}. Your employer cannot legally allow this.` });
   }
 
   return {
-    method: 'Salary Sacrifice', grossSalary: gross,
+    method: 'Salary Sacrifice', grossSalary: gross, stipend,
     pensionContribution: grossContribution,
     netCostToEmployee: grossContribution,     // Sacrificed from salary
     basicRateRelief: 0,                        // Relief through reduced salary, not a top-up
@@ -1590,7 +1599,7 @@ function renderMatrix(inp) {
       // Trap zone: is the assessed income in the PA taper zone (£100k–£125,140)?
       // For RAS, assessed = gross salary (contribution doesn't reduce it).
       // For SS, assessed = gross - sacrifice (varies by rate).
-      const assessedIncome = isRAS ? sal : sal - sal * (r / 100);
+      const assessedIncome = (isRAS ? sal : sal - sal * (r / 100)) + (inp.employerConfig.stipend || 0);
       const inTrap = assessedIncome > TAX_CONFIG.paTaperStart && assessedIncome < 125140;
 
       const tdClasses = [];
@@ -1672,21 +1681,22 @@ function renderMatrixMobile(inp, salaries, rates) {
 
 function generateInsights(ras, netpay, ss, gross, employeeRate, employerConfig) {
   const insights = [];
+  const income = gross + (employerConfig.stipend || 0); // stipend counts for tax, not pension
 
-  if (gross > 100000 && gross <= 125140) {
+  if (income > 100000 && income <= 125140) {
     insights.push({ type: 'warning', icon: '!!', title: 'You\'re in the 60% Tax Trap', text: `Between £100k and £125,140 you lose £1 of personal allowance for every £2 earned — creating an effective 60% marginal tax rate. Salary sacrifice can move your assessed income below £100k, restoring your full personal allowance.` });
   }
 
-  if (gross > 50270 && ras.higherRateReclaimable > 0) {
+  if (income > 50270 && ras.higherRateReclaimable > 0) {
     insights.push({ type: 'info', icon: 'i', title: 'Don\'t Forget Higher Rate Relief', text: `On Relief at Source, you can reclaim £${Math.round(ras.higherRateReclaimable).toLocaleString()}/year via self-assessment. This is cash back to you — it doesn't go into your pension automatically. You could choose to reinvest it, but many people forget to claim entirely.` });
   }
 
-  if (gross > 100000 && personalAllowance(gross) < TAX_CONFIG.personalAllowance) {
-    const paLost = TAX_CONFIG.personalAllowance - personalAllowance(gross);
-    const npAssessed = gross - ras.pensionContribution;
+  if (income > 100000 && personalAllowance(income) < TAX_CONFIG.personalAllowance) {
+    const paLost = TAX_CONFIG.personalAllowance - personalAllowance(income);
+    const npAssessed = income - ras.pensionContribution;
     const npPA = personalAllowance(npAssessed);
-    if (npPA > personalAllowance(gross)) {
-      const restored = npPA - personalAllowance(gross);
+    if (npPA > personalAllowance(income)) {
+      const restored = npPA - personalAllowance(income);
       insights.push({ type: 'warning', icon: '!!', title: 'Personal Allowance Taper Hurts RAS', text: `RAS doesn't reduce your assessed income, so you lose £${paLost.toLocaleString()} of personal allowance. Net Pay and Salary Sacrifice reduce assessed income to £${npAssessed.toLocaleString()}, restoring £${Math.round(restored).toLocaleString()} of allowance. This dramatically impacts your take-home pay.` });
     }
   }
@@ -1721,7 +1731,7 @@ function generateInsights(ras, netpay, ss, gross, employeeRate, employerConfig) 
   }
 
   const totalPension = Math.max(ras.totalIntoPension, netpay.totalIntoPension, ss.totalIntoPension);
-  const aa = calcTaperedAA(gross);
+  const aa = calcTaperedAA(income);
   if (totalPension > aa) {
     insights.push({ type: 'warning', icon: '!!', title: 'Annual Allowance Breach', text: `Total pension contributions of £${Math.round(totalPension).toLocaleString()} exceed your annual allowance of £${aa.toLocaleString()}. The excess will be taxed at your marginal rate.` });
   }
@@ -1792,7 +1802,7 @@ function setPeriod(p) {
 
 // --- Solver: find contribution rate that matches a target take-home pay ---
 function solveForTakeHome(targetTakeHome, methodCalc, gross, employerConfig, studentPlans, isScottish, niPassRate) {
-  if (targetTakeHome >= gross) return 0; // can't match if target is above gross
+  if (targetTakeHome >= gross + (employerConfig.stipend || 0)) return 0; // can't match if target is above earnings
   let lo = 0, hi = 60;
   // Check if even 0% contribution gives lower take-home (shouldn't happen, but safety)
   const atZero = methodCalc(gross, 0, employerConfig, studentPlans, isScottish, niPassRate);
@@ -1859,6 +1869,7 @@ function getInputs() {
   const niPassRate = niPassthrough ? (parseFloat(document.getElementById('niPassRate').value) || 0) : 0;
   const loanChecks = document.querySelectorAll('.loan-check input:checked');
   const studentPlans = Array.from(loanChecks).map(c => c.value);
+  const stipendMonthly = Math.max(0, parseFloat(document.getElementById('stipend').value) || 0);
   const projYears = parseInt(document.getElementById('projYears').value) || 25;
   // `|| 5` would silently rewrite a deliberate 0% real-growth assumption as 5%.
   const projGrowthRaw = parseFloat(document.getElementById('projGrowth').value);
@@ -1866,7 +1877,8 @@ function getInputs() {
 
   return {
     salary, employeeRate, period, isScottish,
-    employerConfig: { mode, employerRate, matchCap, baseRate, qualifyingEarnings: useQE, qeLower, qeUpper },
+    // stipend (annual) rides in employerConfig: it's part of the job package, so a pin freezes it too
+    employerConfig: { mode, employerRate, matchCap, baseRate, qualifyingEarnings: useQE, qeLower, qeUpper, stipend: stipendMonthly * 12 },
     studentPlans, niPassRate, projYears, projGrowth
   };
 }
@@ -1953,7 +1965,7 @@ function fmt(amount, period) {
 function fmtDelta(amount, period) {
   const val = Math.round(amount / period);
   if (val === 0) return null;
-  const sign = val > 0 ? '+' : '';
+  const sign = val > 0 ? '+' : '−';
   return sign + '£' + Math.abs(val).toLocaleString('en-GB');
 }
 
@@ -1977,6 +1989,10 @@ function buildCardHTML(result, baseline, period, flags, isBaseline) {
   // Gross only differs between methods when a pin is comparing two salaries
   const grossDelta = flags.pinActive ? result.grossSalary - baseline.grossSalary : null;
   addRow('Gross Salary', result.grossSalary, { delta: grossDelta, placeholderDelta: flags.pinActive });
+  if (flags.hasStipend) {
+    const stipendDelta = flags.pinActive ? result.stipend - baseline.stipend : null;
+    addRow('Stipend', result.stipend, { dash: result.stipend === 0, delta: stipendDelta, placeholderDelta: flags.pinActive });
+  }
   addRow('Pension Deducted', result.netCostToEmployee);
   addRow('Taxable Income', result.taxableIncome, { dim: true });
   addRow('Income Tax', result.incomeTax, { dim: true });
@@ -2025,7 +2041,7 @@ function buildCardHTML(result, baseline, period, flags, isBaseline) {
 
     let deltaHTML = '';
     if (r.delta !== null && r.delta !== undefined && r.delta !== 0) {
-      const sign = r.delta > 0 ? '+' : '';
+      const sign = r.delta > 0 ? '+' : '−';
       const deltaVal = Math.round(r.delta / period);
       const good = r.lessIsBetter ? r.delta < 0 : r.delta > 0;
       const cls2 = good ? 'card__delta--positive' : 'card__delta--negative';
@@ -2047,6 +2063,7 @@ function renderCards(ras, netpay, ss, period, pinnedResult) {
   const flags = {
     hasStudentLoan: all.some(r => r.studentLoan > 0),
     hasNIPass: all.some(r => r.employerNIPassthrough > 0),
+    hasStipend: all.some(r => r.stipend > 0),
     pinActive: !!pinnedResult
   };
   // With a pin, every card is measured against A; otherwise against RAS.
@@ -2092,8 +2109,9 @@ function describeSetup(method, salary, rate, employerConfig, niPassRate) {
   else employer = `${c.employerRate}%`;
   if (c.qualifyingEarnings) employer += ' (QE)';
   const niPass = method === 'ss' && niPassRate > 0 ? ` · NI pass ${niPassRate}%` : '';
+  const stipend = c.stipend > 0 ? ` · +£${Math.round(c.stipend / 12).toLocaleString('en-GB')}/mo stipend` : '';
   return `<strong>${METHOD_SHORT[method]}</strong> · £${Math.round(salary).toLocaleString('en-GB')} · ` +
-    `${Math.round(rate * 10) / 10}% · emp ${employer}${niPass}`;
+    `${Math.round(rate * 10) / 10}% · emp ${employer}${niPass}${stipend}`;
 }
 
 function pinSetup(method) {
@@ -2126,6 +2144,7 @@ function swapPin() {
   document.getElementById('qeUpper').value = c.qeUpper;
   document.getElementById('niPassthrough').checked = a.niPassRate > 0;
   if (a.niPassRate > 0) document.getElementById('niPassRate').value = a.niPassRate;
+  document.getElementById('stipend').value = Math.round((c.stipend || 0) / 12 * 100) / 100;
   updateEmployerFields(); toggleQEFields(); toggleNIPassField();
 
   savePin();
@@ -2169,7 +2188,7 @@ function renderPinBar(inp, pinnedResult) {
     describeSetup(m, inp.salary, currentRates[m], inp.employerConfig, inp.niPassRate);
 
   // Annual deltas, B − A. Take-home includes any RAS self-assessment reclaim.
-  const dGross = b.grossSalary - pinnedResult.grossSalary;
+  const dGross = (b.grossSalary + b.stipend) - (pinnedResult.grossSalary + (pinnedResult.stipend || 0));
   const dTHP = b.takeHomeInclReclaim - pinnedResult.takeHomeInclReclaim;
   const dPension = b.totalIntoPension - pinnedResult.totalIntoPension;
   const dTotal = dTHP + dPension;
@@ -2244,9 +2263,9 @@ function buildTaxSegments(assessedIncome, isScottish) {
 
 function renderRuler(ras, netpay, ss, isScottish) {
   // RAS assessed income = gross (always), but in match mode the deduction differs
-  const rasAssessed = ras.grossSalary; // RAS always taxed on full gross
-  const npAssessed = netpay.grossSalary - netpay.pensionContribution;
-  const ssAssessed = ss.grossSalary - ss.pensionContribution;
+  const rasAssessed = ras.grossSalary + ras.stipend; // RAS always taxed on full earnings
+  const npAssessed = netpay.grossSalary + netpay.stipend - netpay.pensionContribution;
+  const ssAssessed = ss.grossSalary + ss.stipend - ss.pensionContribution;
   const maxIncome = Math.max(rasAssessed, npAssessed, ssAssessed);
 
   const rasSegments = buildTaxSegments(rasAssessed, isScottish);
@@ -2337,7 +2356,7 @@ function renderExplainers(ras, netpay, ss) {
   }
 
   // Card 3: 60% trap (conditional)
-  const gross = ras.grossSalary;
+  const gross = ras.grossSalary + ras.stipend; // total taxable earnings
   if (gross > 100000 && gross <= 125140) {
     const paLost = TAX_CONFIG.personalAllowance - personalAllowance(gross);
     const effectiveSalary = gross - ras.pensionContribution;
@@ -2595,6 +2614,7 @@ function updateURL(inp) {
   }
   if (inp.studentPlans.length) params.set('sl', inp.studentPlans.join(','));
   if (inp.niPassRate > 0) params.set('np', inp.niPassRate);
+  if (inp.employerConfig.stipend > 0) params.set('st', Math.round(inp.employerConfig.stipend / 12 * 100) / 100);
   if (inp.period !== 12) params.set('p', inp.period);
   if (contribDisplay !== 'percent') params.set('cd', contribDisplay);
   const lumpPct = parseFloat(document.getElementById('retLumpPct').value);
@@ -2664,6 +2684,7 @@ function applyParams(p) {
     document.getElementById('niPassRate').value = p.get('np');
     toggleNIPassField();
   }
+  if (p.has('st')) document.getElementById('stipend').value = parseFloat(p.get('st')) || 0;
   if (p.has('p')) setPeriod(parseInt(p.get('p')) || 12);
   if (p.has('cp')) document.getElementById('projCurrentPot').value = parseInt(p.get('cp')).toLocaleString('en-GB');
   if (p.get('cm') === 'th') setCompareMode('same-takehome');
