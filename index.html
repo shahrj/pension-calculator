@@ -244,7 +244,7 @@ body {
   transition: max-height 0.4s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s;
   opacity: 0;
 }
-.advanced-panel.open { max-height: 1200px; opacity: 1; }
+.advanced-panel.open { max-height: 1800px; opacity: 1; }
 .advanced-grid {
   display: grid; grid-template-columns: 1fr 1fr;
   gap: 16px; padding-top: 16px; border-top: 1px solid var(--border);
@@ -284,6 +284,13 @@ body {
 .match-fields .adv-field { margin: 0; }
 .qe-fields { display: none; gap: 8px; margin-top: 8px; }
 .qe-fields.visible { display: grid; grid-template-columns: 1fr 1fr; }
+.rsu-fields { display: none; gap: 8px; margin-top: 8px; grid-template-columns: 1fr 1fr; }
+.rsu-fields.visible { display: grid; }
+.rsu-fields .adv-field { margin: 0; }
+.rsu-summary {
+  grid-column: 1 / -1; font-size: 12px; color: var(--text-secondary);
+  font-family: var(--font-mono); padding-top: 2px;
+}
 .loan-checks { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .loan-check {
   display: flex; align-items: center; gap: 4px;
@@ -877,6 +884,46 @@ td.matrix-trap-cell .matrix-cell__thp { color: var(--danger); }
 
         <div class="adv-field" style="grid-column: 1 / -1;">
           <div class="toggle-row">
+            <span class="toggle-row__label">Equity (RSUs)<span class="tooltip-trigger">?<span class="tooltip-text">Restricted stock units in a listed company, sold as soon as they vest. The value at vest is employment income: income tax, NI and student loan apply, just as on salary, but it isn't pensionable. Because you sell straight away there's no gain, so no capital gains tax. The yearly vest is shown spread evenly across each pay period.</span></span></span>
+            <label class="toggle-switch">
+              <input type="checkbox" id="rsuOn" onchange="toggleRSUFields(); recalculate()">
+              <span class="toggle-switch__track"></span>
+              <span class="toggle-switch__thumb"></span>
+            </label>
+          </div>
+          <div class="rsu-fields" id="rsuFields">
+            <div class="adv-field">
+              <label for="rsuAmount">Grant Value</label>
+              <input type="number" id="rsuAmount" value="0" min="0" max="10000000" step="1000" inputmode="decimal" oninput="recalculate()" onclick="this.select()">
+            </div>
+            <div class="adv-field">
+              <label for="rsuCurrency">Currency</label>
+              <select id="rsuCurrency" onchange="toggleRSUFields(); recalculate()">
+                <option value="gbp">£ GBP</option>
+                <option value="usd">$ USD</option>
+              </select>
+            </div>
+            <div class="adv-field">
+              <label for="rsuBasis">Grant Is<span class="tooltip-trigger">?<span class="tooltip-text">"Per year" = the value that vests each year, e.g. $40k/yr. "Total" = the whole grant, e.g. $160k vesting over 4 years, which works out at $40k a year.</span></span></label>
+              <select id="rsuBasis" onchange="toggleRSUFields(); recalculate()">
+                <option value="year">Per year</option>
+                <option value="total">Total over vesting</option>
+              </select>
+            </div>
+            <div class="adv-field" id="rsuYearsField" style="display:none">
+              <label for="rsuYears">Vesting Years</label>
+              <input type="number" id="rsuYears" value="4" min="1" max="10" step="1" oninput="recalculate()">
+            </div>
+            <div class="adv-field" id="fxRateField" style="display:none">
+              <label for="fxRate">£1 = $<span class="tooltip-trigger">?<span class="tooltip-text">Exchange rate used to turn the dollar grant into pounds. HMRC taxes each vest at the rate on the day it vests, so the pound value will move with the exchange rate.</span></span></label>
+              <input type="number" id="fxRate" value="1.33" min="0.5" max="3" step="0.01" inputmode="decimal" oninput="recalculate()">
+            </div>
+            <div class="rsu-summary" id="rsuSummary"></div>
+          </div>
+        </div>
+
+        <div class="adv-field" style="grid-column: 1 / -1;">
+          <div class="toggle-row">
             <span class="toggle-row__label">Qualifying Earnings Band<span class="tooltip-trigger">?<span class="tooltip-text">When enabled, employer contributions are calculated on qualifying earnings only (lower and upper limits vary by tax year) — not your full salary. Common for auto-enrolment schemes. Most tech employers use full salary, so leave this off unless you know otherwise.</span></span></span>
             <label class="toggle-switch">
               <input type="checkbox" id="qualifyingEarnings" onchange="toggleQEFields(); recalculate()">
@@ -1407,13 +1454,26 @@ function calcRetirement(pot, opts) {
 
 // --- Method orchestrators ---
 
+// Taxable pay on top of base salary that isn't pensionable: stipend + RSU vests (annual £).
+function extraPay(cfg) {
+  return (cfg.stipend || 0) + (cfg.rsu || 0);
+}
+
+// Annual £ value vesting from the RSU inputs (0 when switched off).
+function rsuAnnualGBP(r) {
+  if (!r || !r.on || !(r.amount > 0)) return 0;
+  const perYear = r.basis === 'total' ? r.amount / Math.max(1, r.years || 1) : r.amount;
+  return r.currency === 'usd' ? perYear / (r.fx > 0 ? r.fx : 1) : perYear;
+}
+
 function calcRAS(gross, employeeRate, employerConfig, studentPlans, isScottish) {
   // Contribution % = gross amount going into the pension pot (employee net + HMRC basic rate relief)
   const deduction = gross * (employeeRate / 100);
   const basicRateRelief = deduction * 0.20;  // 20% of gross; HMRC pays this portion directly to the pension provider
   const employerContrib = calcEmployerContribution(gross, employeeRate, employerConfig);
   const stipend = employerConfig.stipend || 0;
-  const earnings = gross + stipend;
+  const rsu = employerConfig.rsu || 0;
+  const earnings = gross + stipend + rsu;
 
   // Tax and NI on full earnings (RAS doesn't reduce assessed income)
   const pa = personalAllowance(earnings);
@@ -1436,7 +1496,7 @@ function calcRAS(gross, employeeRate, employerConfig, studentPlans, isScottish) 
   const takeHomePay = earnings - netContribution - incomeTax - employeeNI - studentLoan;
 
   return {
-    method: 'Relief at Source', grossSalary: gross, stipend,
+    method: 'Relief at Source', grossSalary: gross, stipend, rsu,
     pensionContribution: deduction,            // Gross amount into the pension (employee net + HMRC relief)
     netCostToEmployee: netContribution,        // What actually leaves take-home pay (80% of gross)
     basicRateRelief,                           // HMRC pays this portion of the gross contribution directly
@@ -1454,7 +1514,8 @@ function calcNetPay(gross, employeeRate, employerConfig, studentPlans, isScottis
   const grossContribution = gross * (employeeRate / 100);
   const employerContrib = calcEmployerContribution(gross, employeeRate, employerConfig);
   const stipend = employerConfig.stipend || 0;
-  const earnings = gross + stipend;
+  const rsu = employerConfig.rsu || 0;
+  const earnings = gross + stipend + rsu;
   const assessedIncome = earnings - grossContribution;
   const pa = personalAllowance(assessedIncome);
   const taxableIncome = Math.max(0, assessedIncome - pa);
@@ -1464,7 +1525,7 @@ function calcNetPay(gross, employeeRate, employerConfig, studentPlans, isScottis
   const takeHomePay = earnings - grossContribution - incomeTax - employeeNI - studentLoan;
 
   return {
-    method: 'Net Pay Arrangement', grossSalary: gross, stipend,
+    method: 'Net Pay Arrangement', grossSalary: gross, stipend, rsu,
     pensionContribution: grossContribution,
     netCostToEmployee: grossContribution,    // Full amount deducted from gross
     basicRateRelief: 0,                       // Relief happens through reduced tax, not a top-up
@@ -1482,8 +1543,9 @@ function calcSS(gross, employeeRate, employerConfig, studentPlans, isScottish, n
   const reducedSalary = gross - grossContribution;
   const employerContrib = calcEmployerContribution(gross, employeeRate, employerConfig);
   const stipend = employerConfig.stipend || 0;
-  const earnings = reducedSalary + stipend; // stipend isn't sacrificed, but is taxed and NI'd
-  const employerNISaving = calcEmployerNI(gross + stipend) - calcEmployerNI(earnings);
+  const rsu = employerConfig.rsu || 0;
+  const earnings = reducedSalary + stipend + rsu; // stipend and RSUs aren't sacrificed, but are taxed and NI'd
+  const employerNISaving = calcEmployerNI(gross + stipend + rsu) - calcEmployerNI(earnings);
   const niPassthrough = employerNISaving * (niPassthroughRate / 100);
   const pa = personalAllowance(earnings);
   const taxableIncome = Math.max(0, earnings - pa);
@@ -1497,7 +1559,7 @@ function calcSS(gross, employeeRate, employerConfig, studentPlans, isScottish, n
   }
 
   return {
-    method: 'Salary Sacrifice', grossSalary: gross, stipend,
+    method: 'Salary Sacrifice', grossSalary: gross, stipend, rsu,
     pensionContribution: grossContribution,
     netCostToEmployee: grossContribution,     // Sacrificed from salary
     basicRateRelief: 0,                        // Relief through reduced salary, not a top-up
@@ -1599,7 +1661,7 @@ function renderMatrix(inp) {
       // Trap zone: is the assessed income in the PA taper zone (£100k–£125,140)?
       // For RAS, assessed = gross salary (contribution doesn't reduce it).
       // For SS, assessed = gross - sacrifice (varies by rate).
-      const assessedIncome = (isRAS ? sal : sal - sal * (r / 100)) + (inp.employerConfig.stipend || 0);
+      const assessedIncome = (isRAS ? sal : sal - sal * (r / 100)) + extraPay(inp.employerConfig);
       const inTrap = assessedIncome > TAX_CONFIG.paTaperStart && assessedIncome < 125140;
 
       const tdClasses = [];
@@ -1679,9 +1741,9 @@ function renderMatrixMobile(inp, salaries, rates) {
 
 // --- Insight generator ---
 
-function generateInsights(ras, netpay, ss, gross, employeeRate, employerConfig) {
+function generateInsights(ras, netpay, ss, gross, employeeRate, employerConfig, taxOpts = {}) {
   const insights = [];
-  const income = gross + (employerConfig.stipend || 0); // stipend counts for tax, not pension
+  const income = gross + extraPay(employerConfig); // stipend and RSUs count for tax, not pension
 
   if (income > 100000 && income <= 125140) {
     insights.push({ type: 'warning', icon: '!!', title: 'You\'re in the 60% Tax Trap', text: `Between £100k and £125,140 you lose £1 of personal allowance for every £2 earned — creating an effective 60% marginal tax rate. Salary sacrifice can move your assessed income below £100k, restoring your full personal allowance.` });
@@ -1698,6 +1760,21 @@ function generateInsights(ras, netpay, ss, gross, employeeRate, employerConfig) 
     if (npPA > personalAllowance(income)) {
       const restored = npPA - personalAllowance(income);
       insights.push({ type: 'warning', icon: '!!', title: 'Personal Allowance Taper Hurts RAS', text: `RAS doesn't reduce your assessed income, so you lose £${paLost.toLocaleString()} of personal allowance. Net Pay and Salary Sacrifice reduce assessed income to £${npAssessed.toLocaleString()}, restoring £${Math.round(restored).toLocaleString()} of allowance. This dramatically impacts your take-home pay.` });
+    }
+  }
+
+  if (ss.rsu > 0) {
+    // Marginal cost of the vest: deductions with RSUs minus deductions without, on the SS setup.
+    const noRsu = calcSS(gross, employeeRate, { ...employerConfig, rsu: 0 }, taxOpts.studentPlans || [], !!taxOpts.isScottish, 0);
+    const lost = (ss.incomeTax + ss.employeeNI + ss.studentLoan) - (noRsu.incomeTax + noRsu.employeeNI + noRsu.studentLoan);
+    const keep = ss.rsu - lost;
+    const rate = lost / ss.rsu * 100;
+    const gbp0 = n => '£' + Math.round(n).toLocaleString('en-GB');
+    insights.push({ type: 'info', icon: 'i', title: 'What Your RSUs Are Worth', text: `Of ${gbp0(ss.rsu)}/year vesting, you keep about ${gbp0(keep)} (${gbp0(keep / 12)}/month) after ${ss.studentLoan > 0 ? 'income tax, NI and student loan' : 'income tax and NI'}: an effective ${Math.round(rate)}% on the equity. Selling at vest means no capital gains tax, because the sale price is the same as the value you've already been taxed on.` });
+    // Sell-to-cover covers income tax + NI (not student loan). Above 47% that's the PA taper at work.
+    const taxNiRate = ((ss.incomeTax + ss.employeeNI) - (noRsu.incomeTax + noRsu.employeeNI)) / ss.rsu * 100;
+    if (taxNiRate > 47.5) {
+      insights.push({ type: 'warning', icon: '!!', title: 'Sell-to-Cover May Fall Short', text: `Part of your vest lands in the £100k–£125,140 band, where you lose personal allowance, so income tax and NI on your RSUs come to about ${Math.round(taxNiRate)}%. Shares are usually sold to cover around 47% (45% tax + 2% NI), and PAYE tax codes often don't reflect the lost allowance, so you could owe roughly ${gbp0(ss.rsu * (taxNiRate - 47) / 100)} through Self Assessment. Raising your salary sacrifice reduces this.` });
     }
   }
 
@@ -1802,7 +1879,7 @@ function setPeriod(p) {
 
 // --- Solver: find contribution rate that matches a target take-home pay ---
 function solveForTakeHome(targetTakeHome, methodCalc, gross, employerConfig, studentPlans, isScottish, niPassRate) {
-  if (targetTakeHome >= gross + (employerConfig.stipend || 0)) return 0; // can't match if target is above earnings
+  if (targetTakeHome >= gross + extraPay(employerConfig)) return 0; // can't match if target is above earnings
   let lo = 0, hi = 60;
   // Check if even 0% contribution gives lower take-home (shouldn't happen, but safety)
   const atZero = methodCalc(gross, 0, employerConfig, studentPlans, isScottish, niPassRate);
@@ -1870,6 +1947,14 @@ function getInputs() {
   const loanChecks = document.querySelectorAll('.loan-check input:checked');
   const studentPlans = Array.from(loanChecks).map(c => c.value);
   const stipendMonthly = Math.max(0, parseFloat(document.getElementById('stipend').value) || 0);
+  const rsuInput = {
+    on: document.getElementById('rsuOn').checked,
+    amount: Math.max(0, parseFloat(document.getElementById('rsuAmount').value) || 0),
+    currency: document.getElementById('rsuCurrency').value,
+    basis: document.getElementById('rsuBasis').value,
+    years: Math.max(1, parseInt(document.getElementById('rsuYears').value) || 4),
+    fx: parseFloat(document.getElementById('fxRate').value) || 1.33
+  };
   const projYears = parseInt(document.getElementById('projYears').value) || 25;
   // `|| 5` would silently rewrite a deliberate 0% real-growth assumption as 5%.
   const projGrowthRaw = parseFloat(document.getElementById('projGrowth').value);
@@ -1878,7 +1963,8 @@ function getInputs() {
   return {
     salary, employeeRate, period, isScottish,
     // stipend (annual) rides in employerConfig: it's part of the job package, so a pin freezes it too
-    employerConfig: { mode, employerRate, matchCap, baseRate, qualifyingEarnings: useQE, qeLower, qeUpper, stipend: stipendMonthly * 12 },
+    employerConfig: { mode, employerRate, matchCap, baseRate, qualifyingEarnings: useQE, qeLower, qeUpper, stipend: stipendMonthly * 12,
+      rsu: rsuAnnualGBP(rsuInput), rsuInput },
     studentPlans, niPassRate, projYears, projGrowth
   };
 }
@@ -1926,7 +2012,9 @@ function _recalculate() {
   renderRuler(ras, netpay, ss, inp.isScottish);
   renderExplainers(ras, netpay, ss);
   renderProjection(ras, netpay, ss, inp.projYears, inp.projGrowth);
-  renderInsights(ras, netpay, ss, inp.salary, inp.employeeRate, inp.employerConfig);
+  renderInsights(ras, netpay, ss, inp.salary, inp.employeeRate, inp.employerConfig,
+    { studentPlans: inp.studentPlans, isScottish: inp.isScottish });
+  renderRSUSummary(inp);
   renderMatrix(inp);
   updateURL(inp);
 }
@@ -1992,6 +2080,11 @@ function buildCardHTML(result, baseline, period, flags, isBaseline) {
   if (flags.hasStipend) {
     const stipendDelta = flags.pinActive ? result.stipend - baseline.stipend : null;
     addRow('Stipend', result.stipend, { dash: result.stipend === 0, delta: stipendDelta, placeholderDelta: flags.pinActive });
+  }
+  if (flags.hasRsu) {
+    const rsu = result.rsu || 0;
+    const rsuDelta = flags.pinActive ? rsu - (baseline.rsu || 0) : null;
+    addRow('RSU Vest', rsu, { dash: rsu === 0, delta: rsuDelta, placeholderDelta: flags.pinActive });
   }
   addRow('Pension Deducted', result.netCostToEmployee);
   addRow('Taxable Income', result.taxableIncome, { dim: true });
@@ -2064,6 +2157,7 @@ function renderCards(ras, netpay, ss, period, pinnedResult) {
     hasStudentLoan: all.some(r => r.studentLoan > 0),
     hasNIPass: all.some(r => r.employerNIPassthrough > 0),
     hasStipend: all.some(r => r.stipend > 0),
+    hasRsu: all.some(r => r.rsu > 0),
     pinActive: !!pinnedResult
   };
   // With a pin, every card is measured against A; otherwise against RAS.
@@ -2110,8 +2204,9 @@ function describeSetup(method, salary, rate, employerConfig, niPassRate) {
   if (c.qualifyingEarnings) employer += ' (QE)';
   const niPass = method === 'ss' && niPassRate > 0 ? ` · NI pass ${niPassRate}%` : '';
   const stipend = c.stipend > 0 ? ` · +£${Math.round(c.stipend / 12).toLocaleString('en-GB')}/mo stipend` : '';
+  const rsu = c.rsu > 0 ? ` · +£${Math.round(c.rsu).toLocaleString('en-GB')}/yr RSUs` : '';
   return `<strong>${METHOD_SHORT[method]}</strong> · £${Math.round(salary).toLocaleString('en-GB')} · ` +
-    `${Math.round(rate * 10) / 10}% · emp ${employer}${niPass}${stipend}`;
+    `${Math.round(rate * 10) / 10}% · emp ${employer}${niPass}${stipend}${rsu}`;
 }
 
 function pinSetup(method) {
@@ -2145,6 +2240,7 @@ function swapPin() {
   document.getElementById('niPassthrough').checked = a.niPassRate > 0;
   if (a.niPassRate > 0) document.getElementById('niPassRate').value = a.niPassRate;
   document.getElementById('stipend').value = Math.round((c.stipend || 0) / 12 * 100) / 100;
+  setRSUInputs(c.rsuInput);
   updateEmployerFields(); toggleQEFields(); toggleNIPassField();
 
   savePin();
@@ -2188,7 +2284,7 @@ function renderPinBar(inp, pinnedResult) {
     describeSetup(m, inp.salary, currentRates[m], inp.employerConfig, inp.niPassRate);
 
   // Annual deltas, B − A. Take-home includes any RAS self-assessment reclaim.
-  const dGross = (b.grossSalary + b.stipend) - (pinnedResult.grossSalary + (pinnedResult.stipend || 0));
+  const dGross = (b.grossSalary + b.stipend + b.rsu) - (pinnedResult.grossSalary + (pinnedResult.stipend || 0) + (pinnedResult.rsu || 0));
   const dTHP = b.takeHomeInclReclaim - pinnedResult.takeHomeInclReclaim;
   const dPension = b.totalIntoPension - pinnedResult.totalIntoPension;
   const dTotal = dTHP + dPension;
@@ -2263,9 +2359,9 @@ function buildTaxSegments(assessedIncome, isScottish) {
 
 function renderRuler(ras, netpay, ss, isScottish) {
   // RAS assessed income = gross (always), but in match mode the deduction differs
-  const rasAssessed = ras.grossSalary + ras.stipend; // RAS always taxed on full earnings
-  const npAssessed = netpay.grossSalary + netpay.stipend - netpay.pensionContribution;
-  const ssAssessed = ss.grossSalary + ss.stipend - ss.pensionContribution;
+  const rasAssessed = ras.grossSalary + ras.stipend + ras.rsu; // RAS always taxed on full earnings
+  const npAssessed = netpay.grossSalary + netpay.stipend + netpay.rsu - netpay.pensionContribution;
+  const ssAssessed = ss.grossSalary + ss.stipend + ss.rsu - ss.pensionContribution;
   const maxIncome = Math.max(rasAssessed, npAssessed, ssAssessed);
 
   const rasSegments = buildTaxSegments(rasAssessed, isScottish);
@@ -2356,7 +2452,7 @@ function renderExplainers(ras, netpay, ss) {
   }
 
   // Card 3: 60% trap (conditional)
-  const gross = ras.grossSalary + ras.stipend; // total taxable earnings
+  const gross = ras.grossSalary + ras.stipend + ras.rsu; // total taxable earnings
   if (gross > 100000 && gross <= 125140) {
     const paLost = TAX_CONFIG.personalAllowance - personalAllowance(gross);
     const effectiveSalary = gross - ras.pensionContribution;
@@ -2467,8 +2563,8 @@ function renderRetirement(totalPot, isScottish) {
   ).join('');
 }
 
-function renderInsights(ras, netpay, ss, gross, employeeRate, employerConfig) {
-  const insights = generateInsights(ras, netpay, ss, gross, employeeRate, employerConfig);
+function renderInsights(ras, netpay, ss, gross, employeeRate, employerConfig, taxOpts) {
+  const insights = generateInsights(ras, netpay, ss, gross, employeeRate, employerConfig, taxOpts);
   const section = document.getElementById('insightsSection');
   const grid = document.getElementById('insightsGrid');
   if (insights.length === 0) { section.style.display = 'none'; return; }
@@ -2503,6 +2599,41 @@ function toggleAdvanced() {
 
 function toggleQEFields() {
   document.getElementById('qeFields').classList.toggle('visible', document.getElementById('qualifyingEarnings').checked);
+}
+
+const RSU_DEFAULTS = { on: false, amount: 0, currency: 'gbp', basis: 'year', years: 4, fx: 1.33 };
+
+function setRSUInputs(r) {
+  r = { ...RSU_DEFAULTS, ...(r || {}) };
+  document.getElementById('rsuOn').checked = !!r.on;
+  document.getElementById('rsuAmount').value = r.amount;
+  document.getElementById('rsuCurrency').value = r.currency;
+  document.getElementById('rsuBasis').value = r.basis;
+  document.getElementById('rsuYears').value = r.years;
+  document.getElementById('fxRate').value = r.fx;
+  toggleRSUFields();
+}
+
+function toggleRSUFields() {
+  document.getElementById('rsuFields').classList.toggle('visible', document.getElementById('rsuOn').checked);
+  document.getElementById('rsuYearsField').style.display = document.getElementById('rsuBasis').value === 'total' ? '' : 'none';
+  document.getElementById('fxRateField').style.display = document.getElementById('rsuCurrency').value === 'usd' ? '' : 'none';
+}
+
+// One-line readout under the RSU fields: what the grant comes to in £ per year and per period.
+function renderRSUSummary(inp) {
+  const el = document.getElementById('rsuSummary');
+  const r = inp.employerConfig.rsuInput;
+  const annual = inp.employerConfig.rsu;
+  if (!r.on || annual <= 0) { el.textContent = r.on ? 'Enter a grant value to include RSUs.' : ''; return; }
+  const sym = r.currency === 'usd' ? '$' : '£';
+  const perYearNative = r.basis === 'total' ? r.amount / r.years : r.amount;
+  let text = r.basis === 'total'
+    ? `${sym}${Math.round(r.amount).toLocaleString('en-GB')} over ${r.years} yrs = ${sym}${Math.round(perYearNative).toLocaleString('en-GB')}/yr`
+    : `${sym}${Math.round(perYearNative).toLocaleString('en-GB')}/yr`;
+  if (r.currency === 'usd') text += ` = £${Math.round(annual).toLocaleString('en-GB')}/yr`;
+  if (inp.period !== 1) text += ` · ${fmt(annual, inp.period)}${PERIOD_SUFFIX[inp.period] || ''} before tax`;
+  el.textContent = text;
 }
 
 function toggleNIPassField() {
@@ -2615,6 +2746,12 @@ function updateURL(inp) {
   if (inp.studentPlans.length) params.set('sl', inp.studentPlans.join(','));
   if (inp.niPassRate > 0) params.set('np', inp.niPassRate);
   if (inp.employerConfig.stipend > 0) params.set('st', Math.round(inp.employerConfig.stipend / 12 * 100) / 100);
+  const ri = inp.employerConfig.rsuInput;
+  if (ri.on) {
+    params.set('ra', ri.amount);
+    if (ri.currency === 'usd') { params.set('rc', 'usd'); params.set('fx', ri.fx); }
+    if (ri.basis === 'total') { params.set('rb', 'total'); params.set('rv', ri.years); }
+  }
   if (inp.period !== 12) params.set('p', inp.period);
   if (contribDisplay !== 'percent') params.set('cd', contribDisplay);
   const lumpPct = parseFloat(document.getElementById('retLumpPct').value);
@@ -2685,6 +2822,15 @@ function applyParams(p) {
     toggleNIPassField();
   }
   if (p.has('st')) document.getElementById('stipend').value = parseFloat(p.get('st')) || 0;
+  if (p.has('ra')) {
+    setRSUInputs({
+      on: true, amount: parseFloat(p.get('ra')) || 0,
+      currency: p.get('rc') === 'usd' ? 'usd' : 'gbp',
+      basis: p.get('rb') === 'total' ? 'total' : 'year',
+      years: parseInt(p.get('rv')) || 4,
+      fx: parseFloat(p.get('fx')) || 1.33
+    });
+  }
   if (p.has('p')) setPeriod(parseInt(p.get('p')) || 12);
   if (p.has('cp')) document.getElementById('projCurrentPot').value = parseInt(p.get('cp')).toLocaleString('en-GB');
   if (p.get('cm') === 'th') setCompareMode('same-takehome');
